@@ -53,7 +53,10 @@ trap 'exit 130' INT
 trap 'exit 143' HUP TERM
 
 echo "Preparing integration $mode..." >&2
-volume=$(docker volume create)
+# An explicit name keeps the volume from being treated as anonymous: Podman deletes
+# anonymous volumes together with the first `--rm` container that used them.
+volume_name=$(printf '%s' "onecx-${GITHUB_RUN_ID:-local}-${RUN_ID:-$mode}-$$-$(date +%s)" | tr -c 'A-Za-z0-9_.-' '-')
+volume=$(docker volume create "$volume_name")
 mountpoint=$(docker volume inspect "$volume" --format '{{.Mountpoint}}')
 case "$mountpoint" in /*) ;; *) echo "A Linux Docker daemon is required" >&2; exit 2 ;; esac
 
@@ -72,9 +75,23 @@ set -- docker create --init \
     -e "ONECX_MATRIX_INDEX_FILE=$mountpoint/results/matrix-index-input.json"
 if [ "$mode" = run ]; then
     : "${RUN_ID:?Matrix run requires RUN_ID}"
-    set -- "$@" --network host --mount type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock \
+    # The source of a bind mount resolves on the daemon's host. A rootless daemon (for
+    # example Podman) serves its socket elsewhere, so allow overriding the host-side path.
+    set -- "$@" --network host \
+        --mount "type=bind,src=${DOCKER_SOCKET_HOST_PATH:-/var/run/docker.sock},dst=/var/run/docker.sock" \
         -e "RUN_ID=$RUN_ID"
+    if [ -n "${DOCKER_SOCKET_HOST_PATH:-}" ]; then
+        # Containers started by the orchestrator mount the socket by the same host-side path.
+        # TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE is the testcontainers setting for it (to be
+        # verified against the pinned testcontainers version).
+        set -- "$@" -e "DOCKER_SOCKET_HOST_PATH=$DOCKER_SOCKET_HOST_PATH" \
+            -e "TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=$DOCKER_SOCKET_HOST_PATH"
+    fi
 fi
+# Extra `docker create` arguments for the orchestrator container, split on whitespace, for
+# example `--security-opt label=type:container_runtime_t` on SELinux hosts with a Podman socket.
+# shellcheck disable=SC2086
+if [ -n "${ORCHESTRATOR_CREATE_ARGS:-}" ]; then set -- "$@" $ORCHESTRATOR_CREATE_ARGS; fi
 if [ -n "${E2E_IMAGE:-}" ]; then set -- "$@" -e "E2E_IMAGE=$E2E_IMAGE"; fi
 if [ -n "${DOCKER_CONFIG:-}" ] && [ -f "$DOCKER_CONFIG/config.json" ]; then
     set -- "$@" -e "DOCKER_CONFIG=$mountpoint/secrets/docker"

@@ -291,6 +291,24 @@ The orchestrator uses the Docker socket only for `run`/`run-matrix`, never
 `validate`, `matrix`, or `report`. Access to that socket grants daemon-level
 privileges: run only trusted config, repositories, images, and tests.
 
+### Daemons that do not serve `/var/run/docker.sock` (for example rootless Podman)
+
+`workflow-launch.sh` accepts these optional environment variables. Without them, behavior is unchanged.
+
+| Variable | Effect |
+| --- | --- |
+| `DOCKER_SOCKET_HOST_PATH` | Socket path **on the daemon's host**, mounted at `/var/run/docker.sock` in the orchestrator (`run` only). It is also passed to the orchestrator as `DOCKER_SOCKET_HOST_PATH` and `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE`, so containers the orchestrator starts mount the socket by the same path. |
+| `ORCHESTRATOR_CREATE_ARGS` | Extra `docker create` arguments for the orchestrator container, split on whitespace, for example `--security-opt label=type:container_runtime_t` on SELinux hosts. |
+
+The launcher also creates its volume with an explicit name. Podman treats a volume
+created without a name as anonymous and deletes it with the first `--rm` container that used it,
+which empties the staged workspace.
+
+Not yet verified: that the pinned `testcontainers` version honors
+`TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE` for its Ryuk container, and a complete `run` against Podman.
+Settings such as `TESTCONTAINERS_RYUK_PRIVILEGED` can be supplied through `ORCHESTRATOR_CREATE_ARGS`
+(`-e ...`) once confirmed.
+
 ### Runner ownership and local validation
 
 The shared CLI is maintained in `orchestrator/runner` in this image repository.
