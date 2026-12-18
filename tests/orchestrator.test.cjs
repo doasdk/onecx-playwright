@@ -74,6 +74,45 @@ test("should use daemon-visible paths and the socket when running a selection", 
   assert.match(result.log, /run --config .*\/source\/config.json --results .*\/results --work .*\/work --selection e30=/);
 });
 
+test("should name the integration volume so Podman does not treat it as anonymous", () => {
+  const result = run("run", { GITHUB_RUN_ID: "123", RUN_ID: "matrix-1 [x]" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.log, /volume create onecx-123-matrix-1--x--\d+-\d+$/m);
+});
+
+test("should keep the default socket path and add no socket overrides when none is configured", () => {
+  const result = run("run", { DOCKER_SOCKET_HOST_PATH: "" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.log, /src=\/var\/run\/docker.sock,dst=\/var\/run\/docker.sock/);
+  assert.doesNotMatch(result.log, /DOCKER_SOCKET_HOST_PATH|TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE/);
+});
+
+test("should mount a configured daemon-side socket path and tell the orchestrator about it", () => {
+  const result = run("run", { DOCKER_SOCKET_HOST_PATH: "/run/user/2000/podman/podman.sock" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.log, /src=\/run\/user\/2000\/podman\/podman.sock,dst=\/var\/run\/docker.sock/);
+  assert.match(result.log, /-e DOCKER_SOCKET_HOST_PATH=\/run\/user\/2000\/podman\/podman.sock/);
+  assert.match(result.log, /-e TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=\/run\/user\/2000\/podman\/podman.sock/);
+});
+
+test("should ignore a configured socket path when the mode never uses the socket", () => {
+  const result = run("matrix", { DOCKER_SOCKET_HOST_PATH: "/run/user/2000/podman/podman.sock" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.log, /docker.sock|DOCKER_SOCKET_HOST_PATH/);
+});
+
+test("should pass extra create arguments to the orchestrator container before the image", () => {
+  const result = run("run", { ORCHESTRATOR_CREATE_ARGS: "--security-opt label=type:container_runtime_t" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.log, /create --init .*--security-opt label=type:container_runtime_t example\/orchestrator@sha256:pinned run /);
+});
+
+test("should add no extra create arguments by default", () => {
+  const result = run("run", { ORCHESTRATOR_CREATE_ARGS: "" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.log, /--security-opt/);
+});
+
 test("should override the image CI default for local execution", () => {
   const result = run("run", { CI: "" });
   assert.equal(result.status, 0, result.stderr);
